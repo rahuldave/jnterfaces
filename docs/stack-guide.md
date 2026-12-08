@@ -285,6 +285,80 @@ Each tool of a profile has one recipe file, for example
   of each language, then `git diff --check`. It also has the steps of `just
   check`.
 
+## Workspace cleanup
+
+`just install --update` adds shared cleanup from the required just skill.
+The updated index also supplies `just update` as a shorter update command.
+A project recipe of either name stays in control.
+
+| Command | What it selects |
+|---|---|
+| `just clean` | Shared workspace cleanup and routine cache cleanup from profiles that explicitly opt in. |
+| `just clean-workspace` | Worktrees, local task branches and stale Git records. |
+| `just clean-branches` | Completed local task branches. |
+| `just clean-worktrees` | Completed secondary task worktrees. |
+| `just clean-refs` | Expired worktree records. Add `--network` to inspect stale local references to branches on origin. |
+
+Each command previews by default. Add `--apply` to remove eligible items,
+and `--json` for one JSON object per item. The minimum idle time is two
+hours, set with `--min-age HOURS`. `--base BRANCH` selects the intended
+integration branch when it differs from the known main branch.
+
+### Record the task before work
+
+The workflow registers ownership with `just clean-track --owner TASK
+--branch BRANCH`. Without `--branch`, it uses the current task branch.
+For a GitWT task, also pass `--worktree PATH`. For a stacked branch, pass
+`--parent PARENT_BRANCH`, so cleanup keeps a parent needed by another task.
+
+When work is finished, run `just clean-finish --owner TASK`. That command
+records completion and the exact branch state, without deleting anything.
+The local ledger, `jnterfaces-clean.json` in Git's common directory, is
+shared by all worktrees. Existing unrecorded work stays until explicitly
+registered and marked finished.
+
+Return to the primary checkout before cleaning a task worktree. Branch
+cleanup also requires the invoking checkout to contain the task's commits.
+The implementation checks ancestry into the intended base, so uncertain
+squash merges stay for separate review. A pushed topic branch is not proof
+of integration.
+
+### What cleanup preserves
+
+Cleanup keeps primary and current checkouts, integration branches, active
+tasks, locked worktrees, edits, untracked files, stashes and dependent branches.
+It keeps ignored files unless `.worktreedisposable` declares them disposable.
+Changed or reused branch names need a new task record.
+
+Missing worktree records use a fixed two-week expiry. If an eligible record
+is present, locked, unknown or unintegrated, the metadata batch stays.
+`--network` reads origin without fetching and only permits removal of stale
+local tracking references. It never deletes a remote branch.
+Stale references with unintegrated commits stay, as does the intended base.
+
+The saved Git and GitWT variants use this implementation. Other variants
+and repositories with `.jj` metadata need their own adapter and stop safely.
+Cleanup stays outside `just check` and CI. Scratch cleanup and log retention
+are future work.
+
+### Profiles supply their own file policies
+
+Profiles can supply `clean-cache`, `clean-build` and `clean-deps` recipes.
+The installer combines matching names across profiles. To opt routine cache
+cleanup into `just clean`, a profile declares `"cleanup": ["clean-cache"]`
+in `profile.json`. It supplies that recipe through its base or an installed tool.
+
+The recipe must accept `*args`, preview by default, remove only with
+`--apply`, and emit JSON lines with `--json`. The dispatcher sends only
+those flags to each opted-in module. An existing project or role recipe
+called `clean-cache` is not enrolled by name.
+Preserved edits to a profile's implementation also keep it out of routine cleanup.
+
+Dependency resets and expensive build removal stay explicit. The shared
+implementation contains no Python, TypeScript or Rust cache deletion rules.
+
+## Verification commands
+
 **The steps of just check.** `just check` runs these steps in every project:
 
 ```text

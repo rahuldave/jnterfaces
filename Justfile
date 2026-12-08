@@ -15,7 +15,7 @@ test_python := "uv run --no-project --quiet --with tomlkit==0.15.2 --with ruamel
 # Check the shell scripts, the Python, the JSON and the Justfile templates for syntax, lint the steps of the templates, and check that each link to an optional skill has a fallback
 lint:
     for script in .agents/skills/*/scripts/*.sh; do bash -n "$script"; done
-    {{python}} -m py_compile scripts/*.py tests/*.py .agents/tools_check.py
+    {{python}} -m py_compile scripts/*.py tests/*.py .agents/tools_check.py .agents/skills/just/scripts/*.py
     {{python}} -m json.tool skill-package.json > /dev/null
     {{python}} -m json.tool stack.json > /dev/null
     for template in .agents/skills/just/assets/templates/*.just .agents/install.just; do just --justfile "$template" --summary > /dev/null; done
@@ -91,6 +91,34 @@ install-into target *args:
     #!/usr/bin/env sh
     target="$1"; shift
     exec uv run --quiet --script scripts/install_stack.py --target "$target" "$@"
+
+# Preview this repository's shared workspace hygiene; --apply is an explicit removal request
+clean *args:
+    uv run --no-project --quiet python .agents/skills/just/scripts/clean.py clean "$@"
+
+# Preview completed local branches; pass --help for the cleanup options
+clean-branches *args:
+    uv run --no-project --quiet python .agents/skills/just/scripts/clean.py branches "$@"
+
+# Preview completed registered worktrees; pass --help for the cleanup options
+clean-worktrees *args:
+    uv run --no-project --quiet python .agents/skills/just/scripts/clean.py worktrees "$@"
+
+# Preview stale Git records; --network reads origin, and --apply prunes eligible local records
+clean-refs *args:
+    uv run --no-project --quiet python .agents/skills/just/scripts/clean.py refs "$@"
+
+# Preview branches, worktrees and stale records together
+clean-workspace *args:
+    uv run --no-project --quiet python .agents/skills/just/scripts/clean.py workspace "$@"
+
+# Register task ownership before work: just clean-track --owner TASK [--branch BRANCH] [--worktree PATH]
+clean-track *args:
+    uv run --no-project --quiet python .agents/skills/just/scripts/clean.py track "$@"
+
+# Mark a registered task finished, without deleting anything: just clean-finish --owner TASK
+clean-finish *args:
+    uv run --no-project --quiet python .agents/skills/just/scripts/clean.py finish "$@"
 
 # The documentation site, from docs/, with smalldocs.
 smalldocs := "uvx --quiet smalldocs@0.5.13"
