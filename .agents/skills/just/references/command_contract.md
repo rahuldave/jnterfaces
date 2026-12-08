@@ -47,10 +47,19 @@ Run app: just dev [port]
 Browser spot check: just browser [url-or-flow]
 Diff hygiene: just diff-check
 Full local verification: just verify
+Routine cleanup preview: just clean
+Shared workspace cleanup: just clean-workspace [--apply]
+Completed local branches: just clean-branches [--apply]
+Completed task worktrees: just clean-worktrees [--apply]
+Stale Git records: just clean-refs [--network] [--apply]
 ```
 
 A project does not need every recipe. Keep a small contract with recipes that
 work. A step with no tool is a no-op step that logs the skip.
+
+The required just skill supplies the shared cleanup commands.
+Read `references/cleanup.md` for ownership records, completion, preservation
+rules and the profile extension contract. Cleanup stays outside verification.
 
 ## The steps of just check
 

@@ -495,6 +495,30 @@ The skills use these executables:
   To build it from source instead, run
   `cargo install --locked --git https://github.com/rahuldave/cx --tag v0.2.3 cx`.
 
+## Cleanup in installed projects
+
+Run `just install --update` to receive the shared cleanup commands.
+After that update, `just update` runs the same installation update.
+Existing recipes of the project keep their names and behavior.
+
+`just clean` previews workspace cleanup. `just clean --apply` requests
+removal. Use `clean-workspace`, `clean-branches`, `clean-worktrees` or
+`clean-refs` to select the shared parts. Nothing runs cleanup in `just check`.
+
+The workflow records a task with `just clean-track --owner TASK --branch
+BRANCH`, adding `--worktree PATH` for a secondary worktree. It marks completion
+with `just clean-finish --owner TASK`. Unregistered and active work stays,
+as do dirty or locked worktrees and branches not proven integrated.
+Remote branch deletion is outside this implementation.
+
+Profiles own their language caches and build outputs. A profile can opt
+its preview-safe `clean-cache` into routine cleanup with
+`"cleanup": ["clean-cache"]` in `profile.json`.
+Dependency resets and expensive builds use explicit `clean-deps` and
+`clean-build` commands.
+[The cleanup guide](https://rahuldave.github.io/jnterfaces/stack-guide.html#workspace-cleanup)
+gives the commands and preservation rules.
+
 ## How the packages stay apart
 
 Each package works alone, and each skill works without the optional skills:

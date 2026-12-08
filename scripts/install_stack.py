@@ -54,6 +54,9 @@ JLOG_LINE = 'export JLOG_RUN := env("JLOG_RUN", uuid())'
 JLOG_RUN = re.compile(r'^\s*(export\s+)?JLOG_RUN\s*:=')
 # jlog is the shell of each recipe that the installer writes, so it logs each line.
 SHELL_LINE = 'set shell := ["jlog", "sh", "-cu"]'
+# Shared hygiene belongs to jnterfaces; profiles add clean-cache, clean-build and clean-deps.
+CLEAN_RECIPES = {'clean', 'clean-workspace', 'clean-branches', 'clean-worktrees', 'clean-refs',
+                 'clean-track', 'clean-finish', 'update'}
 # The note for a Justfile that sets a shell without jlog: jlog step, jlog skip and jlog pass then fail.
 SHELL_NOTE = ('{name} sets its own shell without jlog, so the index sets none, and just check fails: jlog step, jlog '
               'skip and jlog pass work only in a recipe that runs through jlog. Put jlog in front of the shell: '
@@ -228,6 +231,8 @@ def check_profile(name, profile, choices):
           and isinstance(profile.get('choices', {}), dict) and set(profile.get('choices', {})) <= set(choices)
           and profile.get('manifest') in ('pyproject.toml', 'package.json', 'Cargo.toml')
           and code_ok(profile.get('code', [])) and code_ok(profile.get('tests', []))
+          and string_list(profile.get('cleanup', []))
+          and set(profile.get('cleanup', [])) <= {'clean-cache'}
           and isinstance(init, dict)
           and (not init or (plain_path(init.get('file')) and string_list(init.get('command')) and init['command']))
           and (profile.get('uv_default_groups') is None or isinstance(profile['uv_default_groups'], str)
@@ -2773,6 +2778,32 @@ def owned_by_install(target, path, generated):
         return False
 
 
+def cleanup_compatible(target, profile, module, generated):
+    """Enroll only an owned wrapper with the profile's actual, unchanged installed implementation.
+
+    A new profile declaration cannot adopt a preserved user edit from an older installation. Check the package's
+    managed files against its current source too, since an unchanged wrapper can import changed recipe files.
+    """
+    if not owned_by_install(target, module, generated):
+        return False
+    try:
+        record = json.loads((target / record_path(profile['package'])).read_text())
+        paths = record.get('managed_files', {})
+        if not isinstance(paths, dict) or not paths:
+            return False
+        for relative in paths:
+            if not plain_path(relative) or not relative.startswith('.agents/'):
+                return False
+            installed, source = target / relative, profile['root'] / relative
+            if (not installed.is_file() or installed.is_symlink() or not source.is_file()
+                    or any(parent.is_symlink() for parent in installed.parents if parent != target)
+                    or installed.read_bytes() != source.read_bytes()):
+                return False
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
+
+
 def write_generated(target, path, text, generated):
     """Write a file of just install, and record its hash."""
     if not path.exists() or path.read_text(errors='replace') != text:
@@ -2848,7 +2879,7 @@ def ci_steps(target, steps=STEPS):
 
 
 def index_text(modules, recipes, roles=(), full=True, taken=(), shell=True, runnable=None, ci=(), check=STEPS,
-               verifies=None):
+               verifies=None, clean_caches=()):
     """The index. Its form with full False has the modules only: the installer reads the names of the project with
     it. The whole index also has the setting of the shell, the recipe file of each role, and for each recipe name of
     the profiles a combined recipe that runs it in each profile that has it. A combined recipe of a step ends with
@@ -2868,7 +2899,8 @@ def index_text(modules, recipes, roles=(), full=True, taken=(), shell=True, runn
         return '\n'.join(lines) + '\n'
     lines += [f"import? '{role}'" for role in roles]
     taken = set(taken)
-    names = sorted({recipe for name in modules for recipe in recipes.get(name, {})} - {'verify'} - taken)
+    names = sorted({recipe for name in modules for recipe in recipes.get(name, {})}
+                   - {'verify'} - CLEAN_RECIPES - taken)
     for recipe in names:
         having = [name for name in modules if recipe in recipes.get(name, {})]
         takes = [name for name in having if recipes[name][recipe]]
@@ -2876,6 +2908,29 @@ def index_text(modules, recipes, roles=(), full=True, taken=(), shell=True, runn
         lines += ['[positional-arguments]', f'{recipe} *args:'] if takes else [f'{recipe}:']
         lines += [recipe_line(name, recipe, name in takes) for name in having]
         lines += [f'    jlog step {recipe}'] if recipe in STEPS else []
+    # The implementation lives in the required skill, so a project needs no tasker role or language profile.
+    # Project and role recipes retain their names. Profile-specific cache/build/dependency recipes still compose
+    # through the ordinary recipe loop above. Only profiles that declare the preview contract opt in to clean;
+    # an existing project or role clean-cache may delete files without --apply, so never enroll it by name.
+    clean_script = 'uv run --no-project --quiet python .agents/skills/just/scripts/clean.py'
+    caches = [name for name in modules if name in clean_caches and 'clean-cache' in recipes.get(name, {})]
+    for recipe, part, comment in (
+            ('clean', 'clean', 'Preview routine workspace and installed profile cache cleanup; --apply removes items'),
+            ('clean-workspace', 'workspace', 'Preview shared workspace hygiene; --apply removes eligible items'),
+            ('clean-branches', 'branches', 'Preview completed local task branches; --apply removes eligible branches'),
+            ('clean-worktrees', 'worktrees', 'Preview completed task worktrees; --apply removes eligible worktrees'),
+            ('clean-refs', 'refs', 'Preview stale Git records; --network queries origin, and --apply prunes local refs'),
+            ('clean-track', 'track', 'Record task ownership: just clean-track --owner TASK [--branch BRANCH]'),
+            ('clean-finish', 'finish', 'Mark recorded work finished without removing it: just clean-finish --owner TASK')):
+        if recipe not in taken:
+            extra = (' --cache-justfile {{quote(justfile())}}'
+                     + ''.join(f' --cache-module {name}' for name in caches)) if part == 'clean' and caches else ''
+            lines += ['', f'# {comment}', '[positional-arguments]', f'{recipe} *args:',
+                      f'    {clean_script} --dir {{{{quote(justfile_directory())}}}} {part}{extra} "$@"']
+    if 'update' not in taken:
+        lines += ['', '# Update installed skills, tools and generated recipes: just install --update',
+                  '[positional-arguments]', 'update *args:',
+                  '    just --justfile {{quote(justfile())}} install --update "$@"']
     # With the answer integration=verify, just check leaves integration out, so verify runs it.
     late = 'integration' in STEPS and 'integration' not in check
     if late and 'verify' in taken:
@@ -3294,7 +3349,7 @@ def check_conflicts(target, record, registry_profiles, packages=()):
         return []
     try:
         role_recipes = {role: just_dump(target, stage / 'just' / role) or {} for role in roles}
-        stubs = sorted(set(STEPS) | {'check', 'verify', 'ci', 'ci-gate', WORKTREE_WARNING}
+        stubs = sorted(set(STEPS) | CLEAN_RECIPES | {'check', 'verify', 'ci', 'ci-gate', WORKTREE_WARNING}
                        | {name for dump in role_recipes.values() for name in names_of(dump)})
         root = None
         for with_stubs, setting in ((True, True), (True, False), (False, False)):
@@ -3489,7 +3544,7 @@ def staged_recipes(target, profiles, modules, verifies, dry_run, generated, star
     # can write. A recipe of the Justfile takes the place of a stub, so the stubs that stay show which names are not
     # the Justfile's own. The forms with no module come first, so that a module of the project with the name of a
     # profile is a name of the project. A form with the modules is for a Justfile that names a recipe of a module.
-    stubs = sorted(set(STEPS) | {'check', 'verify', 'ci', 'ci-gate', WORKTREE_WARNING} | role_names
+    stubs = sorted(set(STEPS) | CLEAN_RECIPES | {'check', 'verify', 'ci', 'ci-gate', WORKTREE_WARNING} | role_names
                    | {recipe for module in kept for recipe in recipes.get(module, {})})
     forms = [(mods, with_stubs, setting) for mods in ({}, kept)
              for with_stubs, setting in ((True, True), (True, False), (False, False))]
@@ -3539,7 +3594,9 @@ def staged_recipes(target, profiles, modules, verifies, dry_run, generated, star
             say(f'{step} in the project is an alias, a module, or a recipe that needs an argument, so check cannot run '
                 f'the step {step}, and jlog pass fails. Rename it, or give each argument a default.')
     whole = index_text(kept, recipes, roles, True, taken, shell=shell is None, runnable=runnable,
-                       ci=ci_steps(target, check), check=check, verifies=verifies)
+                       ci=ci_steps(target, check), check=check, verifies=verifies,
+                       clean_caches=[name for name in kept if 'clean-cache' in profiles[name].get('cleanup', [])
+                                     and cleanup_compatible(target, profiles[name], folder / f'{name}.just', generated)])
     if not mine and whole.encode() != old:
         commit()
         return keep()

@@ -556,6 +556,86 @@ class StackTests(unittest.TestCase):
         self.assertIn('no terminal to ask on', run.stderr)
         self.assertFalse((self.target / '.agents').exists())
 
+    def test_cleanup_and_update_ship_without_an_optional_role_or_profile(self):
+        run = self.stack('--defaults', '--without', 'tasker,prose')
+        self.assertEqual(run.returncode, 0, run.stderr)
+        script = self.target / '.agents/skills/just/scripts/clean.py'
+        self.assertEqual(script.read_bytes(), (REPO / '.agents/skills/just/scripts/clean.py').read_bytes())
+        index = (self.target / '.agents/just/index.just').read_text()
+        for name in install_stack.CLEAN_RECIPES:
+            self.assertIn(f'\n{name} *args:', index)
+        self.assertNotIn('--cache-module', index)
+        # Simulate an older installation without the script; reinstall supplies the implementation.
+        script.unlink()
+        self.assertEqual(self.stack().returncode, 0)
+        self.assertTrue(script.is_file())
+
+    def test_cleanup_preserves_project_recipes_and_does_not_enroll_a_legacy_cache_recipe(self):
+        (self.target / 'Justfile').write_text('clean-branches:\n    @echo project branches\n'
+                                             'update:\n    @echo project update\n'
+                                             'clean-cache:\n    @touch must-not-run\n')
+        run = self.stack('--defaults', '--without', 'tasker,prose')
+        self.assertEqual(run.returncode, 0, run.stderr)
+        index = (self.target / '.agents/just/index.just').read_text()
+        self.assertNotIn('\nclean-branches *args:', index)
+        self.assertNotIn('\nupdate *args:', index)
+        preview = subprocess.run(['just', '--justfile', str(self.target / 'Justfile'), 'clean'],
+                                 cwd=self.target, capture_output=True, text=True)
+        self.assertEqual(preview.returncode, 0, preview.stderr)
+        self.assertFalse((self.target / 'must-not-run').exists())
+
+    def test_profile_cache_requires_explicit_preview_contract_and_receives_common_flags(self):
+        profile_root = self.packages / 'jnprofile-python'
+        base = profile_root / '.agents/just/python/base.just'
+        with base.open('a') as handle:
+            handle.write('clean-cache *args:\n    @echo "$@" >> cache-calls.txt\n')
+        commit(profile_root)
+        run = self.stack('--defaults', '--profile', 'python', '--without', 'tasker,prose')
+        self.assertEqual(run.returncode, 0, run.stderr)
+        justfile = self.target / 'Justfile'
+        preview = subprocess.run(['just', '--justfile', str(justfile), 'clean'],
+                                 cwd=self.target, capture_output=True, text=True)
+        self.assertEqual(preview.returncode, 0, preview.stderr)
+        calls = self.target / 'cache-calls.txt'
+        self.assertFalse(calls.exists())
+        profile_path = profile_root / 'profile.json'
+        profile = json.loads(profile_path.read_text())
+        profile['cleanup'] = ['clean-cache']
+        profile_path.write_text(json.dumps(profile))
+        commit(profile_root)
+        self.assertEqual(self.stack().returncode, 0)
+        index = (self.target / '.agents/just/index.just').read_text()
+        self.assertIn('--cache-module python', index)
+        for flags in ([], ['--apply', '--min-age', '0']):
+            result = subprocess.run(['just', '--justfile', str(justfile), 'clean', *flags],
+                                    cwd=self.target, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls.read_text().splitlines(), ['', '--apply'])
+
+    def test_profile_upgrade_does_not_adopt_preserved_legacy_cache_implementation(self):
+        profile_root = self.packages / 'jnprofile-python'
+        run = self.stack('--defaults', '--profile', 'python', '--without', 'tasker,prose')
+        self.assertEqual(run.returncode, 0, run.stderr)
+        installed = self.target / '.agents/just/python/base.just'
+        with installed.open('a') as handle:
+            handle.write('clean-cache *args:\n    @touch must-not-run\n')
+        source = profile_root / '.agents/just/python/base.just'
+        with source.open('a') as handle:
+            handle.write('clean-cache *args:\n    @echo preview-safe "$@"\n')
+        path = profile_root / 'profile.json'
+        profile = json.loads(path.read_text())
+        profile['cleanup'] = ['clean-cache']
+        path.write_text(json.dumps(profile))
+        commit(profile_root)
+        run = self.stack()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn('touch must-not-run', installed.read_text())
+        self.assertNotIn('--cache-module python', (self.target / '.agents/just/index.just').read_text())
+        result = subprocess.run(['just', '--justfile', str(self.target / 'Justfile'), 'clean'],
+                                cwd=self.target, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.target / 'must-not-run').exists())
+
     def test_defaults_install_just_tasker_and_prose_and_the_recipe_file(self):
         run = self.stack('--defaults')
         self.assertEqual(run.returncode, 0, run.stderr)

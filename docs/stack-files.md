@@ -171,6 +171,7 @@ A profile package also has `profile.json`. Its top keys are these:
 | `programs` | The programs that the profile can need, such as `rustup`. The next section tells the keys. |
 | `tools` | Each tool, keyed by its name. |
 | `default_tools` | The tools that a new project gets, for example `lint` and `test`. |
+| `cleanup` | Optional list of routine cleanup recipes. Currently only `["clean-cache"]` is supported. It explicitly opts that profile into preview by default, `--apply` for removal, and JSON lines with `--json`. Existing recipes are not enrolled by name. |
 
 A tool has these keys:
 

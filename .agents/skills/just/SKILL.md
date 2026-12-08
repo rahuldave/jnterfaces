@@ -122,6 +122,33 @@ the `just prose-check` of the `prose` role. The index imports it.
 Do not edit the files in `.agents/just`. Put the recipes of the project in
 the Justfile.
 
+## Workspace cleanup
+
+`just install` also installs shared cleanup commands from this skill.
+`just clean` previews the plan, and `just clean --apply` removes eligible
+items. `just clean-workspace`, `just clean-branches`, `just clean-worktrees`
+and `just clean-refs` select the shared parts.
+
+Read `references/cleanup.md` before using removal or adding cleanup to a
+profile. The implementation is `scripts/clean.py`. It needs no optional
+skill. It keeps active, unregistered, dirty and locked work, and never
+deletes a branch on a remote server.
+
+After creating a task branch, record its ownership before writing files:
+
+```bash
+just clean-track --owner TASK --branch BRANCH
+```
+
+For a task with a secondary Git worktree, also pass `--worktree PATH`.
+For a stacked branch, pass `--parent PARENT_BRANCH`. When the task is
+finished, run `just clean-finish --owner TASK`. Finish records completion
+without removing anything. Cleanup checks integration and activity again.
+
+Run `just install --update` to receive these commands in an existing
+project. After that update, `just update` is a shorter form of the same
+command. An existing project recipe of that name stays in control.
+
 ## The steps of just check
 
 `just check` is everything that a commit must pass. It runs these steps, in
