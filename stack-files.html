@@ -455,6 +455,10 @@ profile, for example <code>pyproject.toml</code> or <code>uv.lock</code>.</p>
 <td><code>default_tools</code></td>
 <td>The tools that a new project gets, for example <code>lint</code> and <code>test</code>.</td>
 </tr>
+<tr>
+<td><code>cleanup</code></td>
+<td>Optional list of routine cleanup recipes. Currently only <code>[&quot;clean-cache&quot;]</code> is supported. It explicitly opts that profile into preview by default, <code>--apply</code> for removal, and JSON lines with <code>--json</code>. Existing recipes are not enrolled by name.</td>
+</tr>
 </tbody>
 </table>
 </div>
