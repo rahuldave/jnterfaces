@@ -10,7 +10,10 @@ when its inputs, its outputs or its command change.</li>
 </ul>
 <p>The documentation site is https://rahuldave.github.io/jnterfaces/. It is built from <code>docs/</code>.
 <code>just docs</code> previews it, and <code>just docs-publish</code> publishes it to the branch <code>gh-pages</code>.
-After a push to <code>main</code> passes <code>verify</code>, the CI job <code>docs</code> runs. It publishes the site of the newest commit of <code>main</code>.</p>
+After a push to <code>main</code> passes <code>verify</code>, the CI job <code>docs</code> runs. Before publishing,
+it fetches <code>main</code> again and builds the site from the newest commit.
+The job then requests a GitHub Pages build, because a push with the workflow
+token does not start that build.</p>
 <div class="sd-table">
 <table class="caption-top table">
 <thead>
@@ -722,8 +725,9 @@ The other packages run it in their CI too.</li>
 </table>
 </div>
 <p>On each push to <code>main</code>, the job <code>release</code> of <code>.github/workflows/verify.yml</code>
-runs <code>just release</code> after the job <code>verify</code> passes. Only that job can write to
-the repository, to push the tag. So nobody tags by hand. The script is
+runs <code>just release</code> after the job <code>verify</code> passes. It can write the release
+tag. The <code>docs</code> job has separate permission to publish the site. Nobody tags
+by hand. The script is
 <code>scripts/release_tag.py</code>, a copy of the script of the gpa skill of
 agent_gest_git_skills. The section “Release tags” of its
 <code>docs/integration_delivery_workflow.md</code> gives the rules.</p>
