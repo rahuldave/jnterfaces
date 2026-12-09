@@ -12,7 +12,10 @@ agents read. The interface has three parts:
 
 The documentation site is https://rahuldave.github.io/jnterfaces/. It is built from `docs/`.
 `just docs` previews it, and `just docs-publish` publishes it to the branch `gh-pages`.
-After a push to `main` passes `verify`, the CI job `docs` runs. It publishes the site of the newest commit of `main`.
+After a push to `main` passes `verify`, the CI job `docs` runs. Before publishing,
+it fetches `main` again and builds the site from the newest commit.
+The job then requests a GitHub Pages build, because a push with the workflow
+token does not start that build.
 
 | Skill | Use it when |
 |---|---|
@@ -546,8 +549,9 @@ Each package works alone, and each skill works without the optional skills:
 | `just prose-check <check.py>` | Checks the Markdown with the nossaifd writing checker. |
 
 On each push to `main`, the job `release` of `.github/workflows/verify.yml`
-runs `just release` after the job `verify` passes. Only that job can write to
-the repository, to push the tag. So nobody tags by hand. The script is
+runs `just release` after the job `verify` passes. It can write the release
+tag. The `docs` job has separate permission to publish the site. Nobody tags
+by hand. The script is
 `scripts/release_tag.py`, a copy of the script of the gpa skill of
 agent_gest_git_skills. The section "Release tags" of its
 `docs/integration_delivery_workflow.md` gives the rules.
