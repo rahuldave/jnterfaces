@@ -113,7 +113,7 @@ class WorkflowTest(unittest.TestCase):
             if name not in ('release', 'docs'):
                 self.assertNotIn('permissions', job, name)
         self.assertEqual(self.jobs['release']['permissions'], {'contents': 'write'})
-        self.assertEqual(self.jobs['docs']['permissions'], {'contents': 'write'})
+        self.assertEqual(self.jobs['docs']['permissions'], {'contents': 'write', 'pages': 'write'})
 
     def test_release_runs_after_verify_on_main(self):
         job = self.jobs['release']
@@ -193,12 +193,17 @@ class DocsJobTest(unittest.TestCase):
 
     def test_docs_publishes_the_tip_of_main_and_not_its_own_commit(self):
         # A run that publishes its own commit, after the run of a newer push, would put an older site on gh-pages.
-        last = self.job['steps'][-1]
+        last = next(step for step in self.job['steps'] if step.get('name') == 'Publish the site of the tip of main')
         self.assertEqual(last.get('shell'), 'bash', 'bash in Actions stops at the first failed line')
         self.assertEqual(step_lines(last)[:2], ['git fetch --quiet origin main', 'git checkout --quiet --detach FETCH_HEAD'])
         self.assertEqual(step_lines(last)[-1], 'just docs-publish')
-        for step in self.job['steps'][:-1]:
-            self.assertNotIn('docs-publish', step.get('run') or '', step.get('name'))
+        for step in self.job['steps']:
+            if step is not last:
+                self.assertNotIn('docs-publish', step.get('run') or '', step.get('name'))
+        request = self.job['steps'][-1]
+        self.assertEqual(request['env'], {'GH_TOKEN': '${{ github.token }}'})
+        self.assertEqual(request['run'], 'gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds"')
+        self.assertLess(self.job['steps'].index(last), len(self.job['steps']) - 1)
 
     def test_the_author_comes_before_the_publish(self):
         names = [step.get('name') for step in self.job['steps']]
