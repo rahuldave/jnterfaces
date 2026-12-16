@@ -1118,10 +1118,29 @@ def plan_unit_file(path, kind, text, want, old, unsure, migrating, notes, style=
 
     def as_written(unit, entry):
         return dict(entry, value=current[unit]) if unit in current else entry
+
+    def prior_argument_choice(unit, needs):
+        """A replacement argument group must respect an earlier group that the project owned, edited or deleted."""
+        path, item = edit_toml.parse_name(unit)
+        if edit_toml.argument_group(item) is None:
+            return False
+        for previous, entry in old.items():
+            if previous in want or previous.startswith('(') or not set(entry.get('needs', [])) & set(needs):
+                continue
+            old_path, old_item = edit_toml.parse_name(previous)
+            if old_path == path and edit_toml.argument_group(old_item) is not None \
+                    and (entry.get('state') != 'added' or (not ours(previous, entry) and previous not in unsure)):
+                return True
+        return False
+
     for unit, item in want.items():
         entry = old.get(unit)
         value = item['value']
         here = unit in current
+        if kind == 'toml' and not entry and not here and prior_argument_choice(unit, item['needs']):
+            entry = {'state': 'declined'}
+            notes.append(f'{path}: the previous arguments of {item["owner"]} are yours or were deleted, '
+                         f'so the replacement arguments stay declined.')
         state = None
         if entry and entry['state'] == 'added':
             if ours(unit, entry):
