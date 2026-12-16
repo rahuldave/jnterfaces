@@ -518,7 +518,7 @@ profile, for example <code>pyproject.toml</code> or <code>uv.lock</code>.</p>
 </tr>
 <tr>
 <td><code>arguments</code></td>
-<td>Optional map from a registered TOML file to setting names and argument lists. For example, <code>{&quot;pyproject.toml&quot;: {&quot;tool.pytest.ini_options.addopts&quot;: [&quot;-n&quot;, &quot;auto&quot;, &quot;--dist=loadgroup&quot;]}}</code>.</td>
+<td>Optional map from a registered TOML file to setting names and argument lists. For example, <code>{&quot;pyproject.toml&quot;: {&quot;tool.pytest.ini_options.addopts&quot;: [&quot;-n&quot;, &quot;auto&quot;, &quot;--dist=loadfile&quot;]}}</code>.</td>
 </tr>
 </tbody>
 </table>
@@ -537,6 +537,11 @@ only the complete list that it added goes. A list that was already there
 belongs to the project and stays. If existing or edited flags would remain,
 remove those flags before disabling the tool. This prevents
 removing its package while edited flags still need it.</p>
+<p>When a profile changes its argument list, unchanged arguments that the
+installer added take the new default. Arguments that you edited, deleted or
+owned before install stay under your control. The installer records the
+replacement as declined in <code>.agents/stack.json</code>, so later installs keep that choice. This preservation on
+upgrade needs jnterfaces 0.7.1 or later.</p>
 <p>A setting that cannot be read as arguments stays unchanged, with a warning.
 The tool’s package can still install; check the setting before running tests.</p>
 <p>These two fields need jnterfaces 0.7.0 or later. A profile that uses them

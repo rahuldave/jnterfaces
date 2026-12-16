@@ -523,7 +523,7 @@ each question that has no saved answer:</p>
 </div>
 <p>Profiles can declare questions for optional tools. For Python,
 <code>just install --answer parallel-tests=yes</code> adds pytest-xdist to the <code>test</code>
-dependency group and appends <code>-n auto --dist=loadgroup</code> to pytest’s <code>addopts</code>.
+dependency group and appends <code>-n auto --dist=loadfile</code> to pytest’s <code>addopts</code>.
 Existing arguments stay. Answer <code>no</code> to remove the packages and arguments
 that the installer added. <code>just install parallel-tests</code> and
 <code>just uninstall parallel-tests</code> give the same answers. See the
