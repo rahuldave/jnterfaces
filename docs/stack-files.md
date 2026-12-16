@@ -188,7 +188,7 @@ A tool has these keys:
 | `before_remove` | A command that runs before its `package` goes, for example `pre-commit uninstall`. The package goes when the tool goes, or when no tool in that place lists it any more. |
 | `programs` | The names of the programs that the tool needs, from the top key `programs`. |
 | `question` | Optional yes/no install question: `question` is its text, `answers` maps `yes` and `no` to descriptions, and `default` is one of them. Its key is the tool name, which must be unique across active profiles and common questions. |
-| `arguments` | Optional map from a registered TOML file to setting names and argument lists. For example, `{"pyproject.toml": {"tool.pytest.ini_options.addopts": ["-n", "auto", "--dist=loadgroup"]}}`. |
+| `arguments` | Optional map from a registered TOML file to setting names and argument lists. For example, `{"pyproject.toml": {"tool.pytest.ini_options.addopts": ["-n", "auto", "--dist=loadfile"]}}`. |
 
 A tool question saves its answer in `.agents/stack.json`. A `yes` answer
 enables the tool; `no` disables it. Naming the tool in `just install` or
@@ -210,6 +210,12 @@ only the complete list that it added goes. A list that was already there
 belongs to the project and stays. If existing or edited flags would remain,
 remove those flags before disabling the tool. This prevents
 removing its package while edited flags still need it.
+
+When a profile changes its argument list, unchanged arguments that the
+installer added take the new default. Arguments that you edited, deleted or
+owned before install stay under your control. The installer records the
+replacement as declined in `.agents/stack.json`, so later installs keep that choice. This preservation on
+upgrade needs jnterfaces 0.7.1 or later.
 
 A setting that cannot be read as arguments stays unchanged, with a warning.
 The tool's package can still install; check the setting before running tests.

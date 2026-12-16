@@ -54,9 +54,10 @@ has `profile.json`, which lists its tools.
 A profile can ask whether to enable an optional tool during install.
 The Python profile asks `parallel-tests=yes|no`, with `no` as the default.
 Answer `yes` to add pytest-xdist and run tests with
-`-n auto --dist=loadgroup`. The scheduler keeps tests in the same `xdist_group` on
-one worker. Group tests that share a fixed port or state before enabling
-it. See the [Python guide](https://rahuldave.github.io/jnprofile-python/tools.html#parallel-tests).
+`-n auto --dist=loadfile`. The scheduler keeps tests in the same file on one
+worker. Different files can run at the same time. See the
+[Python guide](https://rahuldave.github.io/jnprofile-python/tools.html#parallel-tests)
+for resources shared across files.
 
 Use `just install --answer parallel-tests=yes` for a scripted install;
 the answer is saved. `--defaults` keeps serial runs on a first install.

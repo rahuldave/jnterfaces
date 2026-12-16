@@ -68,6 +68,74 @@ class ArgumentPartsTests(unittest.TestCase):
         self.sync(False)
         self.assertEqual(self.value(), '-q -n auto --dist=loadgroup')
 
+    def test_replacement_arguments_respect_edited_deleted_and_preexisting_choices(self) -> None:
+        replacement = ['-n', 'auto', '--dist=loadfile']
+        new_unit = EDITOR.name(EDITOR.parse_name(KEY)[0], {'argv': replacement})
+        updated = shared_files.Owner('python:parallel-tests', 'parallel tests', 'jnprofile-python', '2345678',
+                                     'remove the tool', units={'pyproject.toml': {new_unit: replacement}})
+        for choice in ('edited', 'deleted', 'preexisting'):
+            for record_decline in (False, True):
+                with self.subTest(choice=choice, record_decline=record_decline):
+                    self.parts = {}
+                    initial = '-q -n auto --dist=loadgroup' if choice == 'preexisting' else '-q'
+                    self.file.write_text(f'[tool.pytest.ini_options]\naddopts = "{initial}"\n')
+                    self.sync()
+                    if choice != 'preexisting':
+                        selected = '-q -n 0 --dist=loadgroup' if choice == 'edited' else '-q'
+                        self.file.write_text(f'[tool.pytest.ini_options]\naddopts = "{selected}"\n')
+                    if record_decline:
+                        self.sync()
+                    before = self.file.read_text()
+                    for _ in range(2):
+                        _, self.parts, _ = shared_files.sync(self.root, [updated], [updated], 'just install', {},
+                                                            self.parts)
+                        shared_files.finish(self.root)
+                        self.assertEqual(self.file.read_text(), before)
+                        self.assertEqual(self.parts['pyproject.toml'][new_unit]['state'], 'declined')
+
+    def test_unchanged_owned_arguments_are_replaced_for_strings_and_arrays(self) -> None:
+        replacement = ['-n', 'auto', '--dist=loadfile']
+        new_unit = EDITOR.name(EDITOR.parse_name(KEY)[0], {'argv': replacement})
+        updated = shared_files.Owner('python:parallel-tests', 'parallel tests', 'jnprofile-python', '2345678',
+                                     'remove the tool', units={'pyproject.toml': {new_unit: replacement}})
+        for initial in ('"-q"', '["-q"]'):
+            with self.subTest(initial=initial):
+                self.parts = {}
+                self.file.write_text(f'[tool.pytest.ini_options]\naddopts = {initial}\n')
+                before = self.value()
+                self.sync()
+                for _ in range(2):
+                    _, self.parts, _ = shared_files.sync(self.root, [updated], [updated], 'just install', {}, self.parts)
+                    shared_files.finish(self.root)
+                    self.assertEqual(EDITOR.argument_tokens(self.value()), ['-q'] + replacement)
+                shared_files.sync(self.root, [], [updated], 'just install', {}, self.parts)
+                shared_files.finish(self.root)
+                self.assertEqual(self.value(), before)
+
+    def test_a_replacement_still_adds_arguments_for_a_new_owner_of_the_setting(self) -> None:
+        self.file.write_text('[tool.pytest.ini_options]\naddopts = "-q -n auto --dist=loadgroup"\n')
+        self.sync()
+        args = ['--strict-markers']
+        unit = EDITOR.name(EDITOR.parse_name(KEY)[0], {'argv': args})
+        other = shared_files.Owner('python:strict', 'strict markers', 'jnprofile-python', '2345678',
+                                   'remove strict', units={'pyproject.toml': {unit: args}})
+        shared_files.sync(self.root, [other], [self.owner, other], 'just install', {}, self.parts)
+        shared_files.finish(self.root)
+        self.assertEqual(self.value(), '-q -n auto --dist=loadgroup --strict-markers')
+
+    def test_replacement_arguments_still_recover_an_interrupted_write(self) -> None:
+        self.file.write_text('[tool.pytest.ini_options]\naddopts = "-q"\n')
+        self.sync()
+        self.file.write_text('[tool.pytest.ini_options]\naddopts = "-q"\n')
+        args = ['-n', 'auto', '--dist=loadfile']
+        unit = EDITOR.name(EDITOR.parse_name(KEY)[0], {'argv': args})
+        updated = shared_files.Owner('python:parallel-tests', 'parallel tests', 'jnprofile-python', '2345678',
+                                     'remove the tool', units={'pyproject.toml': {unit: args}})
+        shared_files.sync(self.root, [updated], [updated], 'just install', {}, self.parts,
+                          unsure_paths=['pyproject.toml'])
+        shared_files.finish(self.root)
+        self.assertEqual(self.value(), '-q -n auto --dist=loadfile')
+
     def test_a_quoted_argument_that_contains_flags_is_not_a_matching_group(self) -> None:
         self.file.write_text('[tool.pytest.ini_options]\naddopts = \'-k "-n auto --dist=loadgroup"\'\n')
         self.sync()
