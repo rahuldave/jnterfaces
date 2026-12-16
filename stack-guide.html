@@ -140,6 +140,14 @@ close” says which gaps a later change closed.</p>
 packages list their files in <code>skill-package.json</code>. The list of packages,
 roles and profiles is in <code>stack.json</code> of jnterfaces. A profile package also
 has <code>profile.json</code>, which lists its tools.</p>
+<p>A profile can ask whether to enable an optional tool during install.
+The Python profile asks <code>parallel-tests=yes|no</code>, with <code>no</code> as the default.
+Answer <code>yes</code> to add pytest-xdist and run tests with
+<code>-n auto --dist=loadgroup</code>. The scheduler keeps tests in the same <code>xdist_group</code> on
+one worker. Group tests that share a fixed port or state before enabling
+it. See the <a href="https://rahuldave.github.io/jnprofile-python/tools.html#parallel-tests">Python guide</a>.</p>
+<p>Use <code>just install --answer parallel-tests=yes</code> for a scripted install;
+the answer is saved. <code>--defaults</code> keeps serial runs on a first install.</p>
 <p><strong>The clone folder.</strong> The installer looks for each package in the folder that
 <code>SKILL_PACKAGES_DIR</code> names. If the variable is not set, it looks in the folder
 that holds the jnterfaces clone that runs. If a clone is missing, the installer

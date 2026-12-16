@@ -512,9 +512,35 @@ profile, for example <code>pyproject.toml</code> or <code>uv.lock</code>.</p>
 <td><code>programs</code></td>
 <td>The names of the programs that the tool needs, from the top key <code>programs</code>.</td>
 </tr>
+<tr>
+<td><code>question</code></td>
+<td>Optional yes/no install question: <code>question</code> is its text, <code>answers</code> maps <code>yes</code> and <code>no</code> to descriptions, and <code>default</code> is one of them. Its key is the tool name, which must be unique across active profiles and common questions.</td>
+</tr>
+<tr>
+<td><code>arguments</code></td>
+<td>Optional map from a registered TOML file to setting names and argument lists. For example, <code>{&quot;pyproject.toml&quot;: {&quot;tool.pytest.ini_options.addopts&quot;: [&quot;-n&quot;, &quot;auto&quot;, &quot;--dist=loadgroup&quot;]}}</code>.</td>
+</tr>
 </tbody>
 </table>
 </div>
+<p>A tool question saves its answer in <code>.agents/stack.json</code>. A <code>yes</code> answer
+enables the tool; <code>no</code> disables it. Naming the tool in <code>just install</code> or
+<code>just uninstall</code> answers the question too. A conflicting explicit answer
+stops the run. The usual terminal, agent packet and <code>--defaults</code> rules apply.</p>
+<p>For example, a tool can declare this question:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode json code-with-copy"><code class="sourceCode json">{<span class="kw">&quot;question&quot;</span>: {<span class="kw">&quot;question&quot;</span>: <span class="st">&quot;Run in parallel?&quot;</span>, <span class="kw">&quot;answers&quot;</span>: {<span class="kw">&quot;yes&quot;</span>: <span class="st">&quot;use workers&quot;</span>, <span class="kw">&quot;no&quot;</span>: <span class="st">&quot;run serially&quot;</span>}, <span class="kw">&quot;default&quot;</span>: <span class="st">&quot;no&quot;</span>}}</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>See <a href="index.html#setup-questions">setup questions</a> for terminal prompts, agent
+packets and <code>--defaults</code>.</p>
+<p>An argument list is one unit. The installer appends the whole list to a
+string or an array of strings, and keeps existing arguments. On removal,
+only the complete list that it added goes. A list that was already there
+belongs to the project and stays. If existing or edited flags would remain,
+remove those flags before disabling the tool. This prevents
+removing its package while edited flags still need it.</p>
+<p>A setting that cannot be read as arguments stays unchanged, with a warning.
+The tool’s package can still install; check the setting before running tests.</p>
+<p>These two fields need jnterfaces 0.7.0 or later. A profile that uses them
+declares that floor in <code>skill-package.json</code>.</p>
 <section id="the-programs-of-a-profile" class="level4">
 <h4 class="anchored" data-anchor-id="the-programs-of-a-profile">The programs of a profile</h4>
 <p>A program is a command on the machine, such as <code>rustup</code> or <code>cargo-llvm-cov</code>.
@@ -717,7 +743,7 @@ and the machine ran clippy 1.95. A toolchain file with an exact version
 gives CI and each machine the same compiler.</p>
 <p>So for the rust profile, <code>just install</code> writes <code>rust-toolchain.toml</code> when
 the project has no toolchain file:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode toml code-with-copy"><code class="sourceCode toml"><span class="kw">[</span><span class="kw">toolchain</span><span class="kw">]</span>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode toml code-with-copy"><code class="sourceCode toml"><span class="kw">[</span><span class="kw">toolchain</span><span class="kw">]</span>
 channel <span class="op">=</span> <span class="st">&quot;</span><span class="st">1.95.0</span><span class="st">&quot;</span>
 components <span class="op">=</span> [<span class="st">&quot;</span><span class="st">clippy</span><span class="st">&quot;</span>, <span class="st">&quot;</span><span class="st">rustfmt</span><span class="st">&quot;</span>, <span class="st">&quot;</span><span class="st">llvm-tools-preview</span><span class="st">&quot;</span>]</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <ul>
@@ -943,7 +969,7 @@ gives its Rust step.</p>
 is a tool of a profile that the run turns on, keeps or turns off. The installer drops the other entries.</p>
 <p>The keys of <strong><code>parts</code></strong> are the shared files, and under each file, the
 units. For example:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode json code-with-copy"><code class="sourceCode json"><span class="kw">&quot;parts&quot;</span>: {
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="sourceCode json code-with-copy"><code class="sourceCode json"><span class="kw">&quot;parts&quot;</span>: {
   <span class="kw">&quot;.gitignore&quot;</span>: {
     <span class="kw">&quot;.venv&quot;</span>: {<span class="kw">&quot;state&quot;</span>: <span class="st">&quot;added&quot;</span>, <span class="kw">&quot;needs&quot;</span>: [<span class="st">&quot;python&quot;</span>], <span class="kw">&quot;holder&quot;</span>: <span class="st">&quot;python&quot;</span>}
   },
@@ -1271,7 +1297,7 @@ keys are these:</p>
 <section id="a-run-that-stops-.agentsstack-pending.json" class="level3">
 <h3 class="anchored" data-anchor-id="a-run-that-stops-.agentsstack-pending.json">A run that stops: <code>.agents/stack-pending.json</code></h3>
 <p>Before a run writes a shared file, it saves this file:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="sourceCode json code-with-copy"><code class="sourceCode json">{<span class="kw">&quot;files&quot;</span>: {<span class="kw">&quot;biome.json&quot;</span>: {<span class="kw">&quot;old&quot;</span>: {<span class="er">.</span><span class="er">.</span><span class="er">.</span>}, <span class="kw">&quot;new&quot;</span>: {<span class="er">.</span><span class="er">.</span><span class="er">.</span>}}}}</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode json code-with-copy"><code class="sourceCode json">{<span class="kw">&quot;files&quot;</span>: {<span class="kw">&quot;biome.json&quot;</span>: {<span class="kw">&quot;old&quot;</span>: {<span class="er">.</span><span class="er">.</span><span class="er">.</span>}, <span class="kw">&quot;new&quot;</span>: {<span class="er">.</span><span class="er">.</span><span class="er">.</span>}}}}</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>For each file, <code>old</code> is the record before the run and <code>new</code> is the record
 that the run is writing. <code>&quot;starter&quot;: true</code> marks a file that the run writes
 from a starter. The key is the name of the record, also when the
@@ -1283,7 +1309,7 @@ deletes the file. Git ignores it.</p>
 <section id="the-history-.agentsstack-log.jsonl" class="level3">
 <h3 class="anchored" data-anchor-id="the-history-.agentsstack-log.jsonl">The history: <code>.agents/stack-log.jsonl</code></h3>
 <p>Each run that changes a file adds one line:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode json code-with-copy"><code class="sourceCode json">{<span class="kw">&quot;kind&quot;</span>: <span class="st">&quot;history&quot;</span>, <span class="kw">&quot;id&quot;</span>: <span class="st">&quot;2026-10-31T14:04:22Z-47bb&quot;</span>,
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5"><pre class="sourceCode json code-with-copy"><code class="sourceCode json">{<span class="kw">&quot;kind&quot;</span>: <span class="st">&quot;history&quot;</span>, <span class="kw">&quot;id&quot;</span>: <span class="st">&quot;2026-10-31T14:04:22Z-47bb&quot;</span>,
  <span class="kw">&quot;command&quot;</span>: <span class="st">&quot;just install --profile python --defaults&quot;</span>,
  <span class="kw">&quot;changes&quot;</span>: {<span class="kw">&quot;ruff.toml&quot;</span>: <span class="st">&quot;units&quot;</span>, <span class="kw">&quot;.gitignore&quot;</span>: <span class="st">&quot;lines&quot;</span>, <span class="kw">&quot;...&quot;</span>: <span class="st">&quot;...&quot;</span>},
  <span class="kw">&quot;sources&quot;</span>: {<span class="kw">&quot;jnterfaces&quot;</span>: <span class="st">&quot;b4c8b65...&quot;</span>, <span class="kw">&quot;jnprofile-python&quot;</span>: <span class="st">&quot;3a2a1e0...&quot;</span>}}</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>

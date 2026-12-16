@@ -299,7 +299,7 @@ of its own, and <code>stack.json</code> names it:</p>
 <tr>
 <td><code>python</code></td>
 <td><a href="https://github.com/rahuldave/jnprofile-python">jnprofile-python</a></td>
-<td><code>lint</code>, <code>integration</code>, <code>test</code>, <code>docstring</code>, <code>api</code>, <code>typecheck</code></td>
+<td><code>lint</code>, <code>integration</code>, <code>test</code>, <code>parallel-tests</code>, <code>docstring</code>, <code>api</code>, <code>typecheck</code></td>
 <td><code>lint</code>, <code>test</code>, <code>docstring</code>, <code>api</code></td>
 <td><code>uv add --group ...</code></td>
 </tr>
@@ -512,9 +512,23 @@ each question that has no saved answer:</p>
 <td><code>strongest</code>, or a model name</td>
 <td><code>strongest</code></td>
 </tr>
+<tr>
+<td><code>parallel-tests</code></td>
+<td>Run Python tests with pytest-xdist? Only while the Python profile is on.</td>
+<td><code>yes</code>, <code>no</code></td>
+<td><code>no</code></td>
+</tr>
 </tbody>
 </table>
 </div>
+<p>Profiles can declare questions for optional tools. For Python,
+<code>just install --answer parallel-tests=yes</code> adds pytest-xdist to the <code>test</code>
+dependency group and appends <code>-n auto --dist=loadgroup</code> to pytest’s <code>addopts</code>.
+Existing arguments stay. Answer <code>no</code> to remove the packages and arguments
+that the installer added. <code>just install parallel-tests</code> and
+<code>just uninstall parallel-tests</code> give the same answers. See the
+<a href="https://rahuldave.github.io/jnprofile-python/tools.html#parallel-tests">Python parallel test guide</a>
+for tests that share ports or state.</p>
 <ul>
 <li><strong>At a terminal,</strong> the installer asks each open question. Type the answer,
 its number, or nothing for the default.</li>
