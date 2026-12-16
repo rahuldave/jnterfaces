@@ -247,6 +247,7 @@ def check_profile(name, profile, choices):
                   and isinstance(tool.get('files', {}), dict)
                   and all(plain_path(k) and plain_path(v) for k, v in tool.get('files', {}).items())
                   and lines_ok(tool) and parts_ok(tool)
+                  and tool_question_ok(tool.get('question')) and arguments_ok(tool)
                   and isinstance(tool.get('group', ''), str)
                   and isinstance(tool.get('skip_if', {}), dict)
                   and all(guards_of(v) for v in tool.get('skip_if', {}).values())
@@ -259,6 +260,43 @@ def check_profile(name, profile, choices):
         raise StackError(f'The profile.json of the {name} profile is malformed')
     check_programs(name, profile)
     return profile
+
+
+def tool_question_ok(value):
+    """A profile tool may offer one yes/no install question, with an explicit default."""
+    return value is None or (isinstance(value, dict) and set(value) == {'question', 'answers', 'default'}
+                             and isinstance(value['question'], str) and bool(value['question'].strip())
+                             and isinstance(value['answers'], dict) and set(value['answers']) == {'yes', 'no'}
+                             and all(isinstance(text, str) and text for text in value['answers'].values())
+                             and value['default'] in ('yes', 'no'))
+
+
+def arguments_ok(entry):
+    """Argument groups target TOML keys and contain whole argv lists, never shell commands."""
+    arguments = entry.get('arguments', {})
+    if not isinstance(arguments, dict):
+        return False
+    for path, settings in arguments.items():
+        if path not in shared_files.FORMATS or shared_files.FORMATS[path]['format'] != 'toml' \
+                or not isinstance(settings, dict) or not settings:
+            return False
+        for key, args in settings.items():
+            if not isinstance(key, str) or not key:
+                return False
+            try:
+                path_of, item = shared_files.edit_toml.parse_name(key)
+            except (TypeError, ValueError, shared_files.edit_toml.EditError):
+                return False
+            if not path_of or item is not shared_files.edit_toml.MISSING or not string_list(args) or not args:
+                return False
+    return True
+
+
+def argument_units(entry):
+    """Represent an optional tool's argument groups as units in the ordinary ownership record."""
+    editor = shared_files.edit_toml
+    return {path: {editor.name(editor.parse_name(key)[0], {'argv': args}): args for key, args in settings.items()}
+            for path, settings in entry.get('arguments', {}).items()}
 
 
 PROGRAM_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.+-]*')
@@ -764,7 +802,7 @@ def owners_of(profiles, names, pairs, commits, target=None, record=None):
                     {path: (root / origin, applying.get(path) or (guards_of(guards[path]) or [None])[0]
                             if path in guards else None) for path, origin in entry.get('files', {}).items()
                      if path not in parts},
-                    {path: root / origin for path, origin in parts.items()}, skipped=skipped))
+                    {path: root / origin for path, origin in parts.items()}, units=argument_units(entry), skipped=skipped))
     return found
 
 
@@ -1550,16 +1588,17 @@ def ask(choices, start, only=None):
     return chosen
 
 
-def parse_answers(given):
+def parse_answers(given, questions=None):
     """The answers of --answer KEY=VALUE, by key. A free question takes any plain name, the others one of their
     answers."""
+    questions = QUESTIONS if questions is None else questions
     out = {}
     for item in given:
         key, sep, value = item.partition('=')
-        if not sep or key not in QUESTIONS:
-            raise StackError(f'--answer needs KEY=VALUE, with a key of the setup questions: {", ".join(QUESTIONS)}. '
+        if not sep or key not in questions:
+            raise StackError(f'--answer needs KEY=VALUE, with a key of the setup questions: {", ".join(questions)}. '
                              f'It got {item}')
-        entry = QUESTIONS[key]
+        entry = questions[key]
         if not (value in entry['answers'] or (entry.get('free') and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:/-]*', value))):
             raise StackError(f'{key} takes {"a model name, such as " if entry.get("free") else ""}'
                              f'{", ".join(entry["answers"])}. It got {item}')
@@ -1572,9 +1611,10 @@ def in_ci():
     return os.environ.get('CI', '').strip().lower() not in ('', '0', 'false')
 
 
-def ask_question(key):
+def ask_question(key, questions=None):
     """Ask one setup question on the terminal. An empty answer takes the default, and a number takes that answer."""
-    entry = QUESTIONS[key]
+    questions = QUESTIONS if questions is None else questions
+    entry = questions[key]
     options = list(entry['answers'])
     print(f'{entry["question"]} ({key})', file=sys.stderr)
     for number, value in enumerate(options, 1):
@@ -1592,19 +1632,20 @@ def ask_question(key):
             print(f'Type a number from 1 to {len(options)}, or an answer.', file=sys.stderr)
             continue
         try:
-            return parse_answers([f'{key}={answer or entry["default"]}'])[key]
+            return parse_answers([f'{key}={answer or entry["default"]}'], questions)[key]
         except StackError as exc:
             print(exc, file=sys.stderr)
 
 
-def questions_packet(keys, command):
+def questions_packet(keys, command, questions=None):
     """The setup-questions packet: the open questions, for the agent that ran just install. That agent asks the
     person, so the packet is not for a fresh agent, which cannot ask."""
+    questions = QUESTIONS if questions is None else questions
     lines = ['SETUP_QUESTIONS v1', 'target: setup-questions',
              'for: the agent that ran just install. Ask the person each question with the question tool of your '
              'harness. Do not give this packet to a fresh agent, because it cannot ask the person.', 'questions:']
     for key in keys:
-        entry = QUESTIONS[key]
+        entry = questions[key]
         lines += [f'  - key: {key}', f'    question: {json.dumps(entry["question"])}', '    answers:']
         lines += [f'      {value}: {json.dumps(about)}' for value, about in entry['answers'].items()]
         lines += [f'    default: {entry["default"]}']
@@ -1614,25 +1655,50 @@ def questions_packet(keys, command):
     return '\n'.join(lines)
 
 
-def setup_answers(args, raw, chosen, named_variants, interactive, removal=False):
+def setup_questions(profiles):
+    """Combine common questions with the optional tools of the profiles in this run."""
+    questions = dict(QUESTIONS)
+    for name, profile in profiles.items():
+        for tool, entry in profile['tools'].items():
+            if not entry.get('question'):
+                continue
+            if tool in questions:
+                raise StackError(f'The install question {tool} of {name} is already declared. Use a unique tool name.')
+            questions[tool] = dict(entry['question'], profile=name, tool=tool)
+    return questions
+
+
+def setup_answers(args, raw, chosen, named_variants, interactive, removal=False, questions=None,
+                  tools_on=(), tools_off=()):
     """The answers of the setup questions for this run: the saved ones, then --answer. A question of a role counts
     only while the role is on, and a variant that the run names, or that the record saved, answers it. Each open
     question takes its default with --defaults or in CI, else the terminal asks it. With no terminal, the installer
     prints the setup-questions packet and stops before it writes anything. A run that only removes asks nothing, and
     a dry run takes the defaults: neither saves an answer that the person did not give."""
+    questions = QUESTIONS if questions is None else questions
     raw = raw if isinstance(raw, dict) else {}
     saved = raw.get('answers') if isinstance(raw.get('answers'), dict) else {}
-    answers = {key: value for key, value in saved.items() if key in QUESTIONS and isinstance(value, str)}
-    answers.update(parse_answers(args.answer))
+    answers = {key: value for key, value in saved.items() if key in questions and isinstance(value, str)}
+    given_answers = parse_answers(args.answer, questions)
+    answers.update(given_answers)
     saved_variants = raw.get('variants') if isinstance(raw.get('variants'), dict) else {}
     # The question of a role is answered by its variant: named now, else given with --answer, else saved. A variant
     # that is not an answer of the question, such as jj, also settles it, and then no answer is saved.
     settled = set()
-    for key, entry in QUESTIONS.items():
+    for key, entry in questions.items():
+        tool = entry.get('tool')
+        if tool:
+            explicit = 'yes' if tool in tools_on else 'no' if tool in tools_off else None
+            if explicit is not None:
+                if key in given_answers and given_answers[key] != explicit:
+                    raise StackError(f'The named tool {tool} and --answer {key}={given_answers[key]} disagree.')
+                answers[key] = explicit
+            elif key not in answers and f'{entry["profile"]}:{tool}' in raw.get('tools', []):
+                answers[key] = 'yes'
         role = entry.get('role')
         if not role:
             continue
-        given = parse_answers(args.answer).get(key)
+        given = given_answers.get(key)
         if role in named_variants and given and given != named_variants[role]:
             raise StackError(f'{role}={named_variants[role]} and --answer {key}={given} disagree. Name one of them.')
         known = named_variants.get(role) or given or saved_variants.get(role)
@@ -1642,21 +1708,21 @@ def setup_answers(args, raw, chosen, named_variants, interactive, removal=False)
                 answers[key] = known
             else:
                 answers.pop(key, None)
-    open_keys = [key for key, entry in QUESTIONS.items()
+    open_keys = [key for key, entry in questions.items()
                  if key not in answers and key not in settled and (not entry.get('role') or chosen.get(entry['role']))]
     if not open_keys or removal:
         return answers
     if args.dry_run and not (args.defaults or in_ci() or interactive):
         print(f'The setup questions {", ".join(open_keys)} have no answer. The run would ask them; the dry run takes '
               f'the defaults.')
-        return dict(answers, **{key: QUESTIONS[key]['default'] for key in open_keys})
+        return dict(answers, **{key: questions[key]['default'] for key in open_keys})
     if args.defaults or in_ci():
-        answers.update({key: QUESTIONS[key]['default'] for key in open_keys})
+        answers.update({key: questions[key]['default'] for key in open_keys})
     elif interactive:
-        answers.update({key: ask_question(key) for key in open_keys})
+        answers.update({key: ask_question(key, questions) for key in open_keys})
     else:
         command = os.environ.get('JNTERFACES_COMMAND') or shlex.join(['install_stack.py', *sys.argv[1:]])
-        print(questions_packet(open_keys, command))
+        print(questions_packet(open_keys, command, questions))
         raise StackError(f'The setup questions {", ".join(open_keys)} have no answer, and there is no terminal to ask '
                          f'on. Nothing was written. The packet above holds the questions: ask the person, then run '
                          f'{command} with --answer KEY=VALUE for each one. --defaults takes the default of each.')
@@ -2112,7 +2178,29 @@ def owner_key(name, profile, tool):
     return name
 
 
-def tool_steps(target, profiles, active, tools_add, tools_remove, keep, owned, dry_run=False):
+def check_argument_removal(target, entry, tool, parts, removing):
+    """Stop before removing a package while edited arguments still require its flags."""
+    editor = shared_files.edit_toml
+    for path, settings in entry.get('arguments', {}).items():
+        try:
+            text = (target / path).read_text() if (target / path).exists() else ''
+            for key, args in settings.items():
+                unit = editor.name(editor.parse_name(key)[0], {'argv': args})
+                current = editor.read(text, [key, unit])
+                held = parts.get(path, {}).get(unit, {})
+                after = current.get(key, editor.MISSING)
+                if unit in current and held.get('state') == 'added' and held.get('value') == args \
+                        and set(held.get('needs', [])) <= set(removing):
+                    after = editor.change_arguments(after, args, remove=True)
+                if editor.uses_argument_flags(after, args):
+                    raise StackError(f'Cannot disable {tool}: {key} in {path} has existing or edited flags that still need it. '
+                                     f'Remove the remaining flags, then run just install again. '
+                                     f'Nothing was written.')
+        except (OSError, editor.EditError) as exc:
+            raise StackError(f'Cannot check the arguments of {tool} in {path}: {exc}') from exc
+
+
+def tool_steps(target, profiles, active, tools_add, tools_remove, keep, owned, dry_run=False, parts=None):
     """Return the steps that add and remove the packages of tools, with the config files to copy for each.
 
     An add step leaves out each package that the project already has, and names the packages that it adds. A remove
@@ -2173,6 +2261,8 @@ def tool_steps(target, profiles, active, tools_add, tools_remove, keep, owned, d
                       f'install did not add {them}. Remove {them} yourself if the project no longer needs {them}.',
                       file=sys.stderr)
             going = [n for n in listed if n in mine and n in placed and n not in needed]
+            if going:
+                check_argument_removal(target, profile['tools'][tool], tool, parts or {}, tools_remove)
             by_owner.setdefault(owner, (group, [], []))[1].extend(going)
             before = profile['tools'][tool].get('before_remove')
             # The Git hook of a package that goes would fail at each commit, so its command takes the hook out first.
@@ -3844,7 +3934,9 @@ def install_run(argv=None):
     removal = (bool(split['roles_off'] or split['tools_off'] or split['profiles_off'])
                and not (split['roles_on'] or split['tools_on'] or split['profiles'] or args.profile or args.all
                         or split['variants']))
-    answers = setup_answers(args, (record or {}).get('raw'), chosen, split['variants'], sys.stdin.isatty(), removal)
+    questions = setup_questions({name: profile for name, profile in profiles.items() if name not in leaving})
+    answers = setup_answers(args, (record or {}).get('raw'), chosen, split['variants'], sys.stdin.isatty(), removal,
+                            questions, split['tools_on'], split['tools_off'])
     # The variant of each role that is on: named now, else the answer of its setup question, else saved, else the
     # default of the role.
     variants = {}
@@ -3897,6 +3989,11 @@ def install_run(argv=None):
     # A named tool, on or off, is the tool of each active profile that has it.
     named_on = [f'{name}:{tool}' for tool in split['tools_on'] for name in active if tool in profiles[name]['tools']]
     off = {f'{name}:{tool}' for tool in split['tools_off'] for name in active if tool in profiles[name]['tools']}
+    # An optional tool's saved answer behaves like naming that tool on or off.
+    named_on += [f'{entry["profile"]}:{entry["tool"]}' for key, entry in questions.items()
+                 if entry.get('tool') and answers.get(key) == 'yes']
+    off |= {f'{entry["profile"]}:{entry["tool"]}' for key, entry in questions.items()
+            if entry.get('tool') and answers.get(key) == 'no'}
     off |= {f'{name}:{tool}' for name in leaving for tool in profiles[name]['tools']}
     # A removal that an earlier run did not finish goes on, unless this run names the tool again.
     # Naming a profile again also cancels the unfinished removal of its tools.
@@ -4018,7 +4115,7 @@ def install_run(argv=None):
             present = present_packages(target, profiles[name], group, place_only=True)
             if present is not None:
                 owned[key] = sorted(set(owned[key]) & present)
-    commands = tool_steps(target, profiles, active, tools_add, tools_remove, tools, owned, args.dry_run)
+    commands = tool_steps(target, profiles, active, tools_add, tools_remove, tools, owned, args.dry_run, parts)
 
     # The clash of the record holds while the Justfile is as it was and still does not parse with the block. Then the
     # run does not try the block again, and it fails at the end.

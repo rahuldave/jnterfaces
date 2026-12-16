@@ -794,6 +794,106 @@ class StackTests(unittest.TestCase):
             self.assertIn(said, run.stderr)
         self.assertFalse((self.target / '.agents').exists())
 
+    def optional_parallel_tool(self):
+        """Offer a profile-owned install question, package and argument group."""
+        def change(profile):
+            profile['tools']['parallel-tests'] = {
+                'question': {'question': 'Run Python tests in parallel?',
+                             'answers': {'yes': 'parallel', 'no': 'serial'}, 'default': 'no'},
+                'group': 'test', 'packages': ['pytest-xdist'],
+                'arguments': {'pyproject.toml': {'tool.pytest.ini_options.addopts':
+                                               ['-n', 'auto', '--dist=loadgroup']}}}
+        self.edit_profile('python', change)
+
+    def test_a_profile_tool_question_is_off_by_default_and_can_be_enabled_and_disabled(self):
+        self.optional_parallel_tool()
+        project = self.target / 'pyproject.toml'
+        project.write_text('[project]\nname = "app"\n[tool.pytest.ini_options]\naddopts = "-q"\n')
+        run = self.stack('--defaults', '--profile', 'python', '--without', 'tasker,prose')
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.saved()['answers']['parallel-tests'], 'no')
+        self.assertNotIn('python:parallel-tests', self.saved()['tools'])
+        self.assertEqual(tomllib.loads(project.read_text())['tool']['pytest']['ini_options']['addopts'], '-q')
+        for _ in range(2):
+            run = self.stack('--answer', 'parallel-tests=yes')
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            data = tomllib.loads(project.read_text())
+            self.assertIn('pytest-xdist', data['dependency-groups']['test'])
+            self.assertEqual(data['tool']['pytest']['ini_options']['addopts'], '-q -n auto --dist=loadgroup')
+        self.assertIn('python:parallel-tests', self.saved()['tools'])
+        run = self.stack('--answer', 'parallel-tests=no')
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        data = tomllib.loads(project.read_text())
+        self.assertNotIn('pytest-xdist', data['dependency-groups']['test'])
+        self.assertEqual(data['tool']['pytest']['ini_options']['addopts'], '-q')
+
+    def test_the_profile_question_is_in_the_install_packet_and_naming_the_tool_answers_it(self):
+        self.optional_parallel_tool()
+        run = self.stack('--profile', 'python', '--without', 'tasker,prose', *self.ALL_ANSWERS, asks=True)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn('key: parallel-tests', run.stdout)
+        self.assertIn('default: no', run.stdout)
+        self.assertFalse((self.target / '.agents').exists())
+        run = self.stack('--profile', 'python', '--without', 'tasker,prose', *self.ALL_ANSWERS,
+                         'parallel-tests', asks=True)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual(self.saved()['answers']['parallel-tests'], 'yes')
+        self.assertEqual(self.stack('--without', 'parallel-tests', asks=True).returncode, 0)
+        self.assertEqual(self.saved()['answers']['parallel-tests'], 'no')
+
+    def test_edited_argument_flags_stop_removing_their_owned_package(self):
+        self.optional_parallel_tool()
+        run = self.stack('--defaults', '--profile', 'python', '--without', 'tasker,prose',
+                         '--answer', 'parallel-tests=yes')
+        self.assertEqual(run.returncode, 0, run.stderr)
+        project = self.target / 'pyproject.toml'
+        project.write_text(project.read_text().replace('-n auto', '-n 4'))
+        previous = project.read_text()
+        run = self.stack('--answer', 'parallel-tests=no')
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn('edited flags', run.stderr)
+        self.assertEqual(project.read_text(), previous)
+        self.assertIn('pytest-xdist', tomllib.loads(previous)['dependency-groups']['test'])
+
+    def test_existing_flags_cannot_outlive_the_package_that_the_installer_added(self):
+        self.optional_parallel_tool()
+        project = self.target / 'pyproject.toml'
+        project.write_text('[project]\nname = "app"\n[tool.pytest.ini_options]\naddopts = "-q -n 2"\n')
+        run = self.stack('--defaults', '--profile', 'python', '--without', 'tasker,prose',
+                         '--answer', 'parallel-tests=yes')
+        self.assertEqual(run.returncode, 0, run.stderr)
+        previous = project.read_text()
+        run = self.stack('--answer', 'parallel-tests=no')
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn('flags that still need it', run.stderr)
+        self.assertEqual(project.read_text(), previous)
+
+    def test_a_preexisting_unowned_group_cannot_outlive_its_owned_package(self):
+        self.optional_parallel_tool()
+        project = self.target / 'pyproject.toml'
+        project.write_text('[project]\nname = "app"\n[tool.pytest.ini_options]\n'
+                           'addopts = "-n auto --dist=loadgroup"\n')
+        run = self.stack('--defaults', '--profile', 'python', '--without', 'tasker,prose',
+                         '--answer', 'parallel-tests=yes')
+        self.assertEqual(run.returncode, 0, run.stderr)
+        previous = project.read_text()
+        run = self.stack('--answer', 'parallel-tests=no')
+        self.assertNotEqual(run.returncode, 0)
+        self.assertEqual(project.read_text(), previous)
+
+    def test_a_quoted_keyword_expression_does_not_prevent_disabling_the_tool(self):
+        self.optional_parallel_tool()
+        project = self.target / 'pyproject.toml'
+        project.write_text('[project]\nname = "app"\n[tool.pytest.ini_options]\n'
+                           'addopts = \'-q -k "-n auto --dist=loadgroup"\'\n')
+        run = self.stack('--defaults', '--profile', 'python', '--without', 'tasker,prose',
+                         '--answer', 'parallel-tests=yes')
+        self.assertEqual(run.returncode, 0, run.stderr)
+        run = self.stack('--answer', 'parallel-tests=no')
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(tomllib.loads(project.read_text())['tool']['pytest']['ini_options']['addopts'],
+                         '-q -k "-n auto --dist=loadgroup"')
+
     def test_integration_in_just_verify_leaves_it_out_of_just_check(self):
         self.assertEqual(self.stack('--defaults', '--answer', 'integration=verify').returncode, 0)
         index = (self.target / '.agents/just/index.just').read_text()

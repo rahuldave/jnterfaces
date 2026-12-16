@@ -205,7 +205,7 @@ of its own, and `stack.json` names it:
 
 | Profile | Package | Tools | Default tools | The command that adds a tool |
 |---|---|---|---|---|
-| `python` | [jnprofile-python](https://github.com/rahuldave/jnprofile-python) | `lint`, `integration`, `test`, `docstring`, `api`, `typecheck` | `lint`, `test`, `docstring`, `api` | `uv add --group ...` |
+| `python` | [jnprofile-python](https://github.com/rahuldave/jnprofile-python) | `lint`, `integration`, `test`, `parallel-tests`, `docstring`, `api`, `typecheck` | `lint`, `test`, `docstring`, `api` | `uv add --group ...` |
 | `typescript` | [jnprofile-typescript](https://github.com/rahuldave/jnprofile-typescript) | `lint`, `typecheck`, `test`, `docstring` | all | npm, which uvx runs from `nodejs-wheel` |
 | `rust` | [jnprofile-rust](https://github.com/rahuldave/jnprofile-rust) | `lint`, `typecheck`, `test`, `docstring`, `toml` | all but `toml` | none: each tool uses programs, such as `cargo-llvm-cov` and `taplo`, which the key `programs` names |
 
@@ -360,6 +360,16 @@ each question that has no saved answer:
 | `integration` | Run the integration tests in `just check`, or only in `just verify` before a PR? | `check`, `verify` | `check` |
 | `tasker` | One branch in the main checkout, or a worktree for each task? Only while the `tasker` role is on. | `git`, `gitwt` | `git` |
 | `review-model` | Which model does the adversarial review? | `strongest`, or a model name | `strongest` |
+| `parallel-tests` | Run Python tests with pytest-xdist? Only while the Python profile is on. | `yes`, `no` | `no` |
+
+Profiles can declare questions for optional tools. For Python,
+`just install --answer parallel-tests=yes` adds pytest-xdist to the `test`
+dependency group and appends `-n auto --dist=loadgroup` to pytest's `addopts`.
+Existing arguments stay. Answer `no` to remove the packages and arguments
+that the installer added. `just install parallel-tests` and
+`just uninstall parallel-tests` give the same answers. See the
+[Python parallel test guide](https://rahuldave.github.io/jnprofile-python/tools.html#parallel-tests)
+for tests that share ports or state.
 
 - **At a terminal,** the installer asks each open question. Type the answer,
   its number, or nothing for the default.
