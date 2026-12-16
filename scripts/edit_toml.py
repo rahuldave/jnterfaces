@@ -12,6 +12,7 @@ keys. Each change is checked: the data of the new text must be the data of the o
 import copy
 import json
 import re
+import shlex
 import tomllib
 
 import tomlkit
@@ -57,6 +58,82 @@ def parse_name(text):
         else:
             raise EditError(f'{text} is not the name of a TOML unit')
     return tuple(path), item
+
+
+def argument_group(
+    item: object,  # The item encoded in a unit name
+) -> list[str] | None:  # The argument group, when this is an argument unit
+    """Recognize one indivisible group of command arguments in a setting."""
+    if isinstance(item, dict) and set(item) == {'argv'}:
+        args = item['argv']
+        if isinstance(args, list) and args and all(isinstance(arg, str) for arg in args):
+            return args
+        raise EditError('an argv unit needs a nonempty list of strings')
+    return None
+
+
+def argument_tokens(
+    value: object,  # A command argument setting, as a string or an array
+) -> list[str]:  # Its arguments, without running a shell
+    """Read both forms of an argument setting without executing project text."""
+    if value is MISSING:
+        return []
+    if isinstance(value, str):
+        try:
+            return shlex.split(value)
+        except ValueError as exc:
+            raise EditError(f'cannot split command arguments: {exc}') from exc
+    if isinstance(value, list) and all(isinstance(arg, str) for arg in value):
+        return list(value)
+    raise EditError('a command argument setting must be a string or an array of strings')
+
+
+def argument_index(
+    value: object,  # The current setting
+    args: list[str],  # The complete argument group to find
+) -> int | None:  # The first position of the group, or no position
+    """Match the whole group so an option never loses only its value or its flag."""
+    tokens = argument_tokens(value)
+    return next((index for index in range(len(tokens) - len(args) + 1)
+                 if tokens[index:index + len(args)] == args), None)
+
+
+def change_arguments(
+    value: object,  # The current string, array, or missing setting
+    args: list[str],  # The group to append or remove
+    remove: bool = False,  # Remove only a complete matching group
+) -> str | list[str]:  # The setting with the other arguments preserved
+    """Append or remove one argument group, preserving the setting's representation."""
+    tokens = argument_tokens(value)
+    index = argument_index(value, args)
+    if remove:
+        if index is None:
+            return value
+        remaining = tokens[:index] + tokens[index + len(args):]
+        if isinstance(value, list):
+            return remaining
+        rendered = shlex.join(args)
+        # The usual opt-out restores the exact original string, including its quotes and whitespace.
+        if value.endswith(' ' + rendered):
+            return value[:-len(rendered) - 1]
+        return '' if value == rendered else shlex.join(remaining)
+    if index is not None:
+        return value
+    if isinstance(value, list):
+        return tokens + args
+    previous = '' if value is MISSING else value
+    return previous + (' ' if previous else '') + shlex.join(args)
+
+
+def uses_argument_flags(
+    value: object,  # A setting that may have been edited
+    args: list[str],  # The argument group whose flags require its tool
+) -> bool:  # Whether any such flag still appears
+    """Detect edited flags before removing the tool that implements them."""
+    flags = [arg.partition('=')[0] for arg in args if arg.startswith('-')]
+    return any(token == flag or token.startswith(flag + '=')
+               or (len(flag) == 2 and token.startswith(flag) and not any(char.isspace() for char in token))
+               for token in argument_tokens(value) for flag in flags)
 
 
 def plain(value):
@@ -127,7 +204,11 @@ def read(text, names):
     for unit in names:
         path, item = parse_name(unit)
         value = lookup(data, path)
-        if item is MISSING:
+        args = argument_group(item)
+        if args is not None:
+            if argument_index(value, args) is not None:
+                found[unit] = args
+        elif item is MISSING:
             if value is not MISSING:
                 found[unit] = value
         elif isinstance(value, list) and item in value:
@@ -218,7 +299,12 @@ def expected_after(data, adds, removes):
         parent = lookup(data, path[:-1])
         if not isinstance(parent, dict) or path[-1] not in parent:
             continue
-        if item is MISSING:
+        args = argument_group(item)
+        if args is not None:
+            parent[path[-1]] = change_arguments(parent[path[-1]], args, remove=True)
+            if key_text(path) in made and parent[path[-1]] in ('', []):
+                del parent[path[-1]]
+        elif item is MISSING:
             del parent[path[-1]]
         elif isinstance(parent[path[-1]], list):
             parent[path[-1]] = [value for value in parent[path[-1]] if value != item]
@@ -228,7 +314,10 @@ def expected_after(data, adds, removes):
         parent = data
         for part in path[:-1]:
             parent = parent.setdefault(part, {})
-        if item is MISSING:
+        args = argument_group(item)
+        if args is not None:
+            parent[path[-1]] = change_arguments(parent.get(path[-1], MISSING), args)
+        elif item is MISSING:
             parent[path[-1]] = value
         else:
             parent.setdefault(path[-1], [])
@@ -277,7 +366,24 @@ def edit(text, adds, removes):
         parent = find_table(document, path[:-1])
         if parent is None or path[-1] not in parent:
             continue
-        if item is MISSING:
+        args = argument_group(item)
+        if args is not None:
+            previous = plain(parent[path[-1]])
+            changed = change_arguments(previous, args, remove=True)
+            if key_text(path) in made and changed in ('', []):
+                if isinstance(parent, tomlkit.items.InlineTable):
+                    drop_inline(parent, path[-1])
+                    document = load(document.as_string())
+                else:
+                    del parent[path[-1]]
+            elif isinstance(previous, list):
+                index = argument_index(previous, args)
+                if index is not None:
+                    for position in reversed(range(index, index + len(args))):
+                        del parent[path[-1]][position]
+            else:
+                parent[path[-1]] = changed
+        elif item is MISSING:
             if isinstance(parent, tomlkit.items.InlineTable):
                 drop_inline(parent, path[-1])
                 # drop_inline cuts the body of the table, so tomlkit must read the text again before the next edit.
@@ -313,7 +419,19 @@ def edit(text, adds, removes):
         if isinstance(existing, tomlkit.items.Table) and existing.is_super_table():
             made.append(key_text(path[:-1]))
         parent = container(document, path[:-1], made)
-        if item is MISSING:
+        args = argument_group(item)
+        if args is not None:
+            if path[-1] not in parent:
+                made.append(key_text(path))
+            previous = plain(parent[path[-1]]) if path[-1] in parent else MISSING
+            changed = change_arguments(previous, args)
+            if isinstance(previous, list):
+                if argument_index(previous, args) is None:
+                    for arg in args:
+                        parent[path[-1]].append(arg)
+            else:
+                parent[path[-1]] = changed
+        elif item is MISSING:
             put(parent, path[-1], value)
             if mark:
                 marks.append((path, mark))

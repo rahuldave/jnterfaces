@@ -187,6 +187,35 @@ A tool has these keys:
 | `skip_if` | A guard `[file, text]`, or a list of guards. A new part is left out when any guard applies: the file has the text, for example no `ruff.toml` part when `pyproject.toml` has `[tool.ruff`. An empty text means that the file is there. In a TOML file, `[a.b` means that the table is there, and `[a.b]` means that the table holds a setting of its own, not only tables. A part that the record already holds stays. |
 | `before_remove` | A command that runs before its `package` goes, for example `pre-commit uninstall`. The package goes when the tool goes, or when no tool in that place lists it any more. |
 | `programs` | The names of the programs that the tool needs, from the top key `programs`. |
+| `question` | Optional yes/no install question: `question` is its text, `answers` maps `yes` and `no` to descriptions, and `default` is one of them. Its key is the tool name, which must be unique across active profiles and common questions. |
+| `arguments` | Optional map from a registered TOML file to setting names and argument lists. For example, `{"pyproject.toml": {"tool.pytest.ini_options.addopts": ["-n", "auto", "--dist=loadgroup"]}}`. |
+
+A tool question saves its answer in `.agents/stack.json`. A `yes` answer
+enables the tool; `no` disables it. Naming the tool in `just install` or
+`just uninstall` answers the question too. A conflicting explicit answer
+stops the run. The usual terminal, agent packet and `--defaults` rules apply.
+
+For example, a tool can declare this question:
+
+```json
+{"question": {"question": "Run in parallel?", "answers": {"yes": "use workers", "no": "run serially"}, "default": "no"}}
+```
+
+See [setup questions](index.md#setup-questions) for terminal prompts, agent
+packets and `--defaults`.
+
+An argument list is one unit. The installer appends the whole list to a
+string or an array of strings, and keeps existing arguments. On removal,
+only the complete list that it added goes. A list that was already there
+belongs to the project and stays. If existing or edited flags would remain,
+remove those flags before disabling the tool. This prevents
+removing its package while edited flags still need it.
+
+A setting that cannot be read as arguments stays unchanged, with a warning.
+The tool's package can still install; check the setting before running tests.
+
+These two fields need jnterfaces 0.7.0 or later. A profile that uses them
+declares that floor in `skill-package.json`.
 
 #### The programs of a profile
 
